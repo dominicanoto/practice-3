@@ -1,0 +1,203 @@
+# PIPELINE DEFINITION
+# Name: iris-train-and-predict
+# Description: Train a RandomForest model on Iris, log test accuracy, then predict one flower species.
+# Inputs:
+#    petal_length: float [Default: 1.4]
+#    petal_width: float [Default: 0.2]
+#    sepal_length: float [Default: 5.1]
+#    sepal_width: float [Default: 3.5]
+# Outputs:
+#    Output: str
+components:
+  comp-predict-iris-species:
+    executorLabel: exec-predict-iris-species
+    inputDefinitions:
+      artifacts:
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+      parameters:
+        petal_length:
+          parameterType: NUMBER_DOUBLE
+        petal_width:
+          parameterType: NUMBER_DOUBLE
+        sepal_length:
+          parameterType: NUMBER_DOUBLE
+        sepal_width:
+          parameterType: NUMBER_DOUBLE
+    outputDefinitions:
+      parameters:
+        Output:
+          parameterType: STRING
+  comp-train-iris-model:
+    executorLabel: exec-train-iris-model
+    outputDefinitions:
+      artifacts:
+        metrics:
+          artifactType:
+            schemaTitle: system.Metrics
+            schemaVersion: 0.0.1
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+      parameters:
+        Output:
+          parameterType: NUMBER_DOUBLE
+deploymentSpec:
+  executors:
+    exec-predict-iris-species:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - predict_iris_species
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'scikit-learn==1.5.2'\
+          \ 'joblib==1.4.2'  &&  python3 -m pip install --quiet --no-warn-script-location\
+          \ 'kfp==2.18.3' '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"\
+          3.9\"' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef predict_iris_species(\n    model: Input[Model],\n    sepal_length:\
+          \ float,\n    sepal_width: float,\n    petal_length: float,\n    petal_width:\
+          \ float,\n) -> str:\n    \"\"\"Load the trained model artifact and classify\
+          \ one Iris flower.\"\"\"\n    import joblib\n\n    saved = joblib.load(model.path)\n\
+          \    features = [[sepal_length, sepal_width, petal_length, petal_width]]\n\
+          \    class_id = int(saved[\"model\"].predict(features)[0])\n    species\
+          \ = str(saved[\"target_names\"][class_id])\n    print(\n        \"Input\
+          \ (cm): \"\n        f\"sepal_length={sepal_length}, sepal_width={sepal_width},\
+          \ \"\n        f\"petal_length={petal_length}, petal_width={petal_width}\"\
+          \n    )\n    print(f\"Prediction: class_id={class_id}, species={species}\"\
+          )\n    return species\n\n"
+        image: python:3.12-slim
+    exec-train-iris-model:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - train_iris_model
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'scikit-learn==1.5.2'\
+          \ 'joblib==1.4.2'  &&  python3 -m pip install --quiet --no-warn-script-location\
+          \ 'kfp==2.18.3' '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"\
+          3.9\"' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef train_iris_model(model: Output[Model], metrics: Output[Metrics])\
+          \ -> float:\n    \"\"\"Train a RandomForest classifier on the built-in Iris\
+          \ dataset.\"\"\"\n    import joblib\n    from sklearn.datasets import load_iris\n\
+          \    from sklearn.ensemble import RandomForestClassifier\n    from sklearn.model_selection\
+          \ import train_test_split\n    from sklearn.metrics import accuracy_score\n\
+          \n    iris = load_iris()\n    x_train, x_test, y_train, y_test = train_test_split(\n\
+          \        iris.data,\n        iris.target,\n        test_size=0.2,\n    \
+          \    random_state=42,\n        stratify=iris.target,\n    )\n    classifier\
+          \ = RandomForestClassifier(n_estimators=100, random_state=42)\n    classifier.fit(x_train,\
+          \ y_train)\n    accuracy = float(accuracy_score(y_test, classifier.predict(x_test)))\n\
+          \n    joblib.dump(\n        {\n            \"model\": classifier,\n    \
+          \        \"target_names\": iris.target_names.tolist(),\n            \"feature_names\"\
+          : iris.feature_names,\n        },\n        model.path,\n    )\n    model.metadata[\"\
+          framework\"] = \"scikit-learn\"\n    model.metadata[\"model_type\"] = \"\
+          RandomForestClassifier\"\n    model.metadata[\"dataset\"] = \"Iris\"\n \
+          \   model.metadata[\"test_accuracy\"] = accuracy\n    metrics.log_metric(\"\
+          test_accuracy\", accuracy)\n\n    print(f\"Dataset: Iris; train_rows={len(x_train)};\
+          \ test_rows={len(x_test)}\")\n    print(f\"RandomForest test_accuracy={accuracy:.4f}\"\
+          )\n    return accuracy\n\n"
+        image: python:3.12-slim
+pipelineInfo:
+  description: Train a RandomForest model on Iris, log test accuracy, then predict
+    one flower species.
+  name: iris-train-and-predict
+root:
+  dag:
+    outputs:
+      parameters:
+        Output:
+          valueFromParameter:
+            outputParameterKey: Output
+            producerSubtask: predict-iris-species
+    tasks:
+      predict-iris-species:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-predict-iris-species
+        dependentTasks:
+        - train-iris-model
+        inputs:
+          artifacts:
+            model:
+              taskOutputArtifact:
+                outputArtifactKey: model
+                producerTask: train-iris-model
+          parameters:
+            petal_length:
+              componentInputParameter: petal_length
+            petal_width:
+              componentInputParameter: petal_width
+            sepal_length:
+              componentInputParameter: sepal_length
+            sepal_width:
+              componentInputParameter: sepal_width
+        taskInfo:
+          name: predict-iris-species
+      train-iris-model:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-train-iris-model
+        taskInfo:
+          name: train-iris-model
+  inputDefinitions:
+    parameters:
+      petal_length:
+        defaultValue: 1.4
+        isOptional: true
+        parameterType: NUMBER_DOUBLE
+      petal_width:
+        defaultValue: 0.2
+        isOptional: true
+        parameterType: NUMBER_DOUBLE
+      sepal_length:
+        defaultValue: 5.1
+        isOptional: true
+        parameterType: NUMBER_DOUBLE
+      sepal_width:
+        defaultValue: 3.5
+        isOptional: true
+        parameterType: NUMBER_DOUBLE
+  outputDefinitions:
+    parameters:
+      Output:
+        parameterType: STRING
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.18.3
